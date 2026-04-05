@@ -50,6 +50,12 @@ func SetFile(file ReadWriteCloseSyncer) error {
 	return defaultLogger.SetFile(file)
 }
 
+// MessagesSince returns log messages added since the given count.
+// Returns new messages and the new total count.
+func MessagesSince(since int) ([]string, int) {
+	return defaultLogger.MessagesSince(since)
+}
+
 // Logger methods
 
 func (l *Logger) Print(args ...any) {
@@ -99,4 +105,69 @@ func (l *Logger) String() string {
 	defer l.mu.Unlock()
 
 	return l.buf.String()
+}
+
+// Messages returns a slice of all log messages currently in the buffer.
+// Useful for UI display of debug messages.
+func (l *Logger) Messages() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	content := l.buf.String()
+	if content == "" {
+		return nil
+	}
+
+	lines := make([]string, 0)
+	start := 0
+	for i, ch := range content {
+		if ch == '\n' {
+			if start < i {
+				lines = append(lines, content[start:i])
+			}
+			start = i + 1
+		}
+	}
+	// Handle last line without newline
+	if start < len(content) {
+		lines = append(lines, content[start:])
+	}
+
+	return lines
+}
+
+// MessagesSince returns log messages added since the given count.
+// Returns new messages and the new total count.
+func (l *Logger) MessagesSince(since int) ([]string, int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	content := l.buf.String()
+	if content == "" {
+		return nil, 0
+	}
+
+	lines := make([]string, 0)
+	start := 0
+	lineCount := 0
+	for i, ch := range content {
+		if ch == '\n' {
+			if start < i {
+				lines = append(lines, content[start:i])
+				lineCount++
+			}
+			start = i + 1
+		}
+	}
+	if start < len(content) {
+		lines = append(lines, content[start:])
+		lineCount++
+	}
+
+	// Return only new messages if we have more than 'since'
+	if lineCount <= since {
+		return nil, lineCount
+	}
+
+	return lines[since:], lineCount
 }

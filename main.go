@@ -10,8 +10,6 @@ import (
 
 	"github.com/losinggeneration/tui"
 	"github.com/losinggeneration/tui/backend/ansi"
-	"github.com/losinggeneration/tui/geom"
-	"github.com/losinggeneration/vim.rovel/debug"
 	"github.com/losinggeneration/vim.rovel/ui"
 	"golang.org/x/sys/unix"
 )
@@ -20,9 +18,6 @@ var nvimView *ui.NeoVim
 
 func main() {
 	flag.Parse()
-
-	// Log startup
-	debug.SetFile(os.Stderr)
 
 	// Build AppOpts, overriding the backend when stdio is not attached to a tty
 	// (for example when invoked via xargs or with piped input).
@@ -87,11 +82,9 @@ func main() {
 
 		if r := recover(); r != nil {
 			fmt.Fprintf(os.Stderr, "Panic recovered: %v\n", r)
-			cleanupAndReraise(func(err any) {
-				debug.Printf("Panic re-raised: %v", err)
-			})
+			cleanupAndReraise()
 		} else {
-			cleanupAndReraise(nil)
+			cleanupAndReraise()
 		}
 	}()
 
@@ -121,9 +114,15 @@ func main() {
 	// from the Serve goroutine in a goroutine-safe way.
 	nv.SetPost(app.Post)
 
-	// Create root view that wraps the NeoVim view
-	root := NewRootView(nv)
-	app.SetRoot(root)
+	// Wire up overlay functions for cmdline display
+	nv.SetOverlayFuncs(
+		func(opts tui.OverlayOpts) *tui.Overlay { return app.ShowOverlay(opts) },
+		func() *tui.Overlay { return app.DismissOverlay() },
+		func(id tui.ID) *tui.Overlay { return app.DismissOverlayByID(id) },
+	)
+
+	// Set the NeoVim view as the root
+	app.SetRoot(nv)
 
 	// Enable the app to get the terminal
 	if err := app.Enable(); err != nil {
@@ -148,79 +147,16 @@ func main() {
 
 	// Run the app
 	if err := app.Run(); err != nil {
-		debug.Printf("app.Run returned error: %v", err)
+		fmt.Fprintf(os.Stderr, "app.Run returned error: %v\n", err)
 	}
 }
 
-// cleanupAndReraise handles all cleanup (terminal restore, log flush) and re-raises any panic.
-func cleanupAndReraise(reRaise func(err any)) {
+// cleanupAndReraise handles all cleanup (terminal restore) and re-raises any panic.
+func cleanupAndReraise() {
 	// Close nvim if it exists
 	if nvimView != nil {
 		nvimView.Close()
 	}
-
-	// Flush and show debug logs
-	debug.Flush()
-
-	if reRaise != nil {
-		reRaise(nil)
-	}
-}
-
-// RootView is the root view that contains the NeoVim editor.
-type RootView struct {
-	nv *ui.NeoVim
-	id tui.ID
-}
-
-// NewRootView creates a new RootView with a proper ID.
-func NewRootView(nv *ui.NeoVim) *RootView {
-	return &RootView{
-		nv: nv,
-		id: tui.NewID(),
-	}
-}
-
-// ID returns the unique identifier for this view.
-func (r *RootView) ID() tui.ID {
-	return r.id
-}
-
-// Focusable returns true so the root receives keyboard events.
-func (r *RootView) Focusable() bool {
-	return true
-}
-
-// MinSize returns the minimum size for the root view.
-func (r *RootView) MinSize() geom.Size {
-	return r.nv.MinSize()
-}
-
-// Layout positions the root view.
-func (r *RootView) Layout(rect geom.Rect) {
-	r.nv.Layout(rect)
-}
-
-// Size returns the current size of the nvim view.
-func (r *RootView) Size() (int, int) {
-	return r.nv.Size()
-}
-
-// Rect returns the current rect of the view.
-func (r *RootView) Rect() geom.Rect {
-	return r.nv.Rect()
-}
-
-// Paint renders the root view.
-func (r *RootView) Paint(d tui.Drawer, ctx *tui.Ctx) {
-	r.nv.Paint(d, ctx)
-}
-
-// Handle processes events for the root view.
-func (r *RootView) Handle(e tui.Event, ctx *tui.Ctx) bool {
-	// Resize events are handled in Layout() which is called before Handle.
-	// This ensures neovim is notified of size changes via the layout pass.
-	return r.nv.Handle(e, ctx)
 }
 
 // isTerminal reports whether f is connected to a terminal.

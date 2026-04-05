@@ -3,6 +3,7 @@ package ui
 
 import (
 	"fmt"
+	"os"
 	"sync"
 	"time"
 
@@ -35,12 +36,26 @@ type NeoVim struct {
 	defaultBg uint32
 	defaultSp uint32
 
+	// External cmdline widget
+	cmdline *Cmdline
+
+	// External popupmenu widget
+	popupmenu          *PopupMenu
+	popupmenuOverlay   *tui.Overlay
+	popupmenuOverlayID tui.ID // track current popupmenu overlay ID
+
 	// View geometry
 	rect geom.Rect
 
 	// post schedules a callback on the app's event loop (goroutine-safe).
 	// Set via SetPost before the app runs.
 	post func(fn func(*tui.UpdateCtx)) error
+
+	// Overlay functions for cmdline display
+	showOverlay      func(opts tui.OverlayOpts) *tui.Overlay
+	dismissOverlay   func() *tui.Overlay
+	dismissByID      func(id tui.ID) *tui.Overlay
+	cmdlineOverlayID tui.ID // track current cmdline overlay ID
 
 	// Quit callback
 	onQuit func()
@@ -98,6 +113,8 @@ func New(files ...string) (*NeoVim, error) {
 		defaultFg: 0xffffffff,
 		defaultBg: 0xffffffff,
 		defaultSp: 0xffffffff,
+		cmdline:   NewCmdline(),
+		popupmenu: NewPopupMenu(),
 	}
 	nv.allocGrid(nv.height, nv.width)
 
@@ -123,10 +140,15 @@ func New(files ...string) (*NeoVim, error) {
 		}
 	}()
 
-	// Attach UI with ext_linegrid enabled
-	options := map[string]interface{}{
-		"rgb":          true,
-		"ext_linegrid": true,
+	// Attach UI with ext_linegrid, ext_cmdline, ext_popupmenu, and ext_wildmenu enabled
+	// Note: ext_popupmenu handles insert-mode completion menus
+	// ext_wildmenu handles cmdline wild menu (Tab completion in cmdline)
+	options := map[string]any{
+		"rgb":           true,
+		"ext_linegrid":  true,
+		"ext_cmdline":   true,
+		"ext_popupmenu": true,
+		"ext_wildmenu":  true,
 	}
 	if err := v.AttachUI(nv.width, nv.height, options); err != nil {
 		v.Close()
@@ -152,8 +174,8 @@ func (n *NeoVim) allocGrid(h, w int) {
 
 // handleRedraw is called by the go-client for each "redraw" notification.
 // The go-client passes each event-group as a separate variadic argument.
-// Each argument is []interface{} of the form [event_name, args1, args2, ...].
-func (n *NeoVim) handleRedraw(updates ...[]interface{}) {
+// Each argument is []any of the form [event_name, args1, args2, ...].
+func (n *NeoVim) handleRedraw(updates ...[]any) {
 	for _, update := range updates {
 		if len(update) == 0 {
 			continue
@@ -165,7 +187,7 @@ func (n *NeoVim) handleRedraw(updates ...[]interface{}) {
 		}
 		// Each remaining element in update is one invocation's argument tuple.
 		for _, rawArgs := range update[1:] {
-			args, ok := rawArgs.([]interface{})
+			args, ok := rawArgs.([]any)
 			if !ok {
 				continue
 			}
@@ -182,7 +204,13 @@ func (n *NeoVim) handleRedraw(updates ...[]interface{}) {
 	}
 }
 
-func (n *NeoVim) dispatchEvent(name string, args []interface{}) {
+func (n *NeoVim) dispatchEvent(name string, args []any) {
+	// Debug: log all events received (but only first 50 chars of name)
+	eventName := name
+	if len(eventName) > 50 {
+		eventName = eventName[:50]
+	}
+
 	switch name {
 	case "grid_resize":
 		n.onGridResize(args)
@@ -198,30 +226,51 @@ func (n *NeoVim) dispatchEvent(name string, args []interface{}) {
 		n.onHlAttrDefine(args)
 	case "default_colors_set":
 		n.onDefaultColorsSet(args)
+	// Cmdline events
+	case "cmdline_show":
+		n.onCmdlineShow(args)
+	case "cmdline_pos":
+		n.onCmdlinePos(args)
+	case "cmdline_special_char":
+		n.onCmdlineSpecialChar(args)
+	case "cmdline_hide":
+		n.onCmdlineHide(args)
+	case "cmdline_block_show":
+		n.onCmdlineBlockShow(args)
+	case "cmdline_block_append":
+		n.onCmdlineBlockAppend(args)
+	case "cmdline_block_hide":
+		n.onCmdlineBlockHide(args)
+	// Popupmenu events
+	case "popupmenu_show":
+		n.onPopupmenuShow(args)
+	case "popupmenu_select":
+		n.onPopupmenuSelect(args)
+	case "popupmenu_hide":
+		n.onPopupmenuHide(args)
+	case "option_set":
+		// Already handled above for debugging
 	// Events we acknowledge but don't need to handle for basic rendering:
 	case "flush", "mode_change", "mode_info_set", "mouse_on", "mouse_off",
-		"busy_start", "busy_stop", "set_title", "set_icon", "option_set",
+		"busy_start", "busy_stop", "set_title", "set_icon",
 		"hl_group_set", "chdir", "win_pos", "win_float_pos", "win_external_pos",
 		"win_hide", "win_close", "win_viewport", "win_viewport_margins",
 		"win_extmark", "msg_set_pos", "grid_destroy", "update_menu",
 		"bell", "visual_bell", "suspend", "screenshot",
-		"popupmenu_show", "popupmenu_hide", "popupmenu_select",
 		"tabline_update",
-		"cmdline_show", "cmdline_hide", "cmdline_pos", "cmdline_special_char",
-		"cmdline_block_show", "cmdline_block_append", "cmdline_block_hide",
 		"msg_show", "msg_clear", "msg_showmode", "msg_showcmd", "msg_ruler",
-		"msg_history_show", "msg_history_clear",
-		"wildmenu_show", "wildmenu_hide", "wildmenu_select":
-		// no-op
+		"msg_history_show", "msg_history_clear":
+		// These events are acknowledged but not handled
 	default:
-		// Silently ignore unknown events
+		// Log unknown events for debugging
+		debug.Printf("unknown event: %s", name)
 	}
 }
 
 // ─── Grid protocol handlers ───────────────────────────────────────────────────
 
 // onGridResize: ["grid_resize", grid, width, height]
-func (n *NeoVim) onGridResize(args []interface{}) {
+func (n *NeoVim) onGridResize(args []any) {
 	if len(args) < 3 {
 		return
 	}
@@ -247,7 +296,7 @@ func (n *NeoVim) onGridResize(args []interface{}) {
 }
 
 // onGridClear: ["grid_clear", grid]
-func (n *NeoVim) onGridClear(args []interface{}) {
+func (n *NeoVim) onGridClear(args []any) {
 	if len(args) < 1 {
 		return
 	}
@@ -267,7 +316,7 @@ func (n *NeoVim) onGridClear(args []interface{}) {
 }
 
 // onGridCursorGoto: ["grid_cursor_goto", grid, row, col]
-func (n *NeoVim) onGridCursorGoto(args []interface{}) {
+func (n *NeoVim) onGridCursorGoto(args []any) {
 	if len(args) < 3 {
 		return
 	}
@@ -284,7 +333,7 @@ func (n *NeoVim) onGridCursorGoto(args []interface{}) {
 
 // onGridLine: ["grid_line", grid, row, col_start, cells, wrap]
 // cells = [[text, hl_id?, repeat?], ...]
-func (n *NeoVim) onGridLine(args []interface{}) {
+func (n *NeoVim) onGridLine(args []any) {
 	if len(args) < 4 {
 		return
 	}
@@ -296,7 +345,7 @@ func (n *NeoVim) onGridLine(args []interface{}) {
 	row := toInt(args[1])
 	colStart := toInt(args[2])
 
-	cellsRaw, ok := args[3].([]interface{})
+	cellsRaw, ok := args[3].([]any)
 	if !ok {
 		return
 	}
@@ -312,7 +361,7 @@ func (n *NeoVim) onGridLine(args []interface{}) {
 	lastHlID := 0
 
 	for _, cellRaw := range cellsRaw {
-		cell, ok := cellRaw.([]interface{})
+		cell, ok := cellRaw.([]any)
 		if !ok {
 			continue
 		}
@@ -361,7 +410,7 @@ func (n *NeoVim) onGridLine(args []interface{}) {
 }
 
 // onGridScroll: ["grid_scroll", grid, top, bot, left, right, rows, cols]
-func (n *NeoVim) onGridScroll(args []interface{}) {
+func (n *NeoVim) onGridScroll(args []any) {
 	if len(args) < 7 {
 		return
 	}
@@ -416,14 +465,14 @@ func (n *NeoVim) onGridScroll(args []interface{}) {
 }
 
 // onHlAttrDefine: ["hl_attr_define", id, rgb_attr, cterm_attr, info]
-func (n *NeoVim) onHlAttrDefine(args []interface{}) {
+func (n *NeoVim) onHlAttrDefine(args []any) {
 	if len(args) < 2 {
 		return
 	}
 
 	id := toInt(args[0])
 
-	rgbAttr, ok := args[1].(map[string]interface{})
+	rgbAttr, ok := args[1].(map[string]any)
 	if !ok {
 		return
 	}
@@ -479,7 +528,7 @@ func (n *NeoVim) onHlAttrDefine(args []interface{}) {
 }
 
 // onDefaultColorsSet: ["default_colors_set", rgb_fg, rgb_bg, rgb_sp, cterm_fg, cterm_bg]
-func (n *NeoVim) onDefaultColorsSet(args []interface{}) {
+func (n *NeoVim) onDefaultColorsSet(args []any) {
 	if len(args) < 3 {
 		return
 	}
@@ -492,9 +541,418 @@ func (n *NeoVim) onDefaultColorsSet(args []interface{}) {
 	n.defaultSp = toUint32(args[2])
 }
 
+// ─── Cmdline protocol handlers ─────────────────────────────────────────────────
+
+// onCmdlineShow: ["cmdline_show", content, pos, firstc, prompt, indent, level, hl_id]
+// content: [[attrs, string, hl_id], ...]
+func (n *NeoVim) onCmdlineShow(args []any) {
+	if len(args) < 7 {
+		return
+	}
+
+	// Parse content: [[attrs, string, hl_id], ...]
+	contentRaw, ok := args[0].([]any)
+	if !ok {
+		return
+	}
+
+	content := make([]CmdlineChunk, 0, len(contentRaw))
+	for _, chunkRaw := range contentRaw {
+		chunk, ok := chunkRaw.([]any)
+		if !ok || len(chunk) < 2 {
+			continue
+		}
+
+		// chunk: [attrs, string, hl_id]
+		text, ok := chunk[1].(string)
+		if !ok {
+			continue
+		}
+
+		hlID := 0
+		if len(chunk) >= 3 {
+			hlID = toInt(chunk[2])
+		}
+
+		content = append(content, CmdlineChunk{
+			Text: text,
+			HlID: hlID,
+		})
+	}
+
+	pos := toInt(args[1])
+	firstc, _ := args[2].(string)
+	prompt, _ := args[3].(string)
+	indent := toInt(args[4])
+	level := toInt(args[5])
+
+	n.mu.Lock()
+	n.cmdline.Show(content, pos, level, firstc, prompt, indent)
+	show := n.showOverlay
+	dismissByID := n.dismissByID
+	existingID := n.cmdlineOverlayID
+	n.mu.Unlock()
+
+	// Combine dismiss and show in the same Post to avoid race conditions
+	if show != nil {
+		n.post(func(ctx *tui.UpdateCtx) {
+			// Dismiss existing overlay first
+			if dismissByID != nil && existingID != 0 {
+				dismissByID(existingID)
+			}
+			// Show new overlay and track its ID
+			o := show(tui.OverlayOpts{
+				Root:  n.cmdline,
+				Place: TopCentered{},
+			})
+			n.mu.Lock()
+			n.cmdlineOverlayID = o.ID()
+			n.mu.Unlock()
+			debug.Printf("cmdline_show: overlay ID=%d, rect=%v, preferred=%v", o.ID(), o.Rect(), n.cmdline.MinSize())
+		})
+	}
+}
+
+// onCmdlinePos: ["cmdline_pos", pos, level]
+func (n *NeoVim) onCmdlinePos(args []any) {
+	if len(args) < 2 {
+		return
+	}
+
+	pos := toInt(args[0])
+	level := toInt(args[1])
+
+	n.mu.Lock()
+	defer n.mu.Unlock()
+
+	n.cmdline.SetCursorPos(pos, level)
+}
+
+// onCmdlineSpecialChar: ["cmdline_special_char", c, shift, level]
+func (n *NeoVim) onCmdlineSpecialChar(args []any) {
+	if len(args) < 3 {
+		return
+	}
+
+	c, _ := args[0].(string)
+	shift := toBool(args[1])
+	level := toInt(args[2])
+
+	n.mu.Lock()
+	defer n.mu.Unlock()
+
+	n.cmdline.ShowSpecialChar(c, shift, 0, level)
+}
+
+// onCmdlineHide: ["cmdline_hide", level, abort]
+func (n *NeoVim) onCmdlineHide(args []any) {
+	if len(args) < 2 {
+		return
+	}
+
+	level := toInt(args[0])
+	abort := toBool(args[1])
+
+	n.mu.Lock()
+	dismissByID := n.dismissByID
+	overlayID := n.cmdlineOverlayID
+	n.cmdline.Hide(level, abort)
+	n.mu.Unlock()
+
+	if dismissByID != nil && overlayID != 0 {
+		n.post(func(ctx *tui.UpdateCtx) {
+			dismissByID(overlayID)
+			n.mu.Lock()
+			n.cmdlineOverlayID = 0
+			n.mu.Unlock()
+			debug.Printf("cmdline_hide: dismissed overlay ID=%d", overlayID)
+		})
+	}
+}
+
+// onCmdlineBlockShow: ["cmdline_block_show", lines]
+// lines: [[attrs, string, hl_id], ...]
+func (n *NeoVim) onCmdlineBlockShow(args []any) {
+	if len(args) < 1 {
+		return
+	}
+
+	linesRaw, ok := args[0].([]any)
+	if !ok {
+		return
+	}
+
+	lines := make([][]CmdlineChunk, 0, len(linesRaw))
+	for _, lineRaw := range linesRaw {
+		line, ok := lineRaw.([]any)
+		if !ok {
+			continue
+		}
+
+		chunks := make([]CmdlineChunk, 0, len(line))
+		for _, chunkRaw := range line {
+			chunk, ok := chunkRaw.([]any)
+			if !ok || len(chunk) < 2 {
+				continue
+			}
+
+			text, ok := chunk[1].(string)
+			if !ok {
+				continue
+			}
+
+			hlID := 0
+			if len(chunk) >= 3 {
+				hlID = toInt(chunk[2])
+			}
+
+			chunks = append(chunks, CmdlineChunk{
+				Text: text,
+				HlID: hlID,
+			})
+		}
+
+		lines = append(lines, chunks)
+	}
+
+	n.mu.Lock()
+	defer n.mu.Unlock()
+
+	n.cmdline.BlockShow(lines)
+}
+
+// onCmdlineBlockAppend: ["cmdline_block_append", line]
+func (n *NeoVim) onCmdlineBlockAppend(args []any) {
+	if len(args) < 1 {
+		return
+	}
+
+	lineRaw, ok := args[0].([]any)
+	if !ok {
+		return
+	}
+
+	chunks := make([]CmdlineChunk, 0, len(lineRaw))
+	for _, chunkRaw := range lineRaw {
+		chunk, ok := chunkRaw.([]any)
+		if !ok || len(chunk) < 2 {
+			continue
+		}
+
+		text, ok := chunk[1].(string)
+		if !ok {
+			continue
+		}
+
+		hlID := 0
+		if len(chunk) >= 3 {
+			hlID = toInt(chunk[2])
+		}
+
+		chunks = append(chunks, CmdlineChunk{
+			Text: text,
+			HlID: hlID,
+		})
+	}
+
+	n.mu.Lock()
+	defer n.mu.Unlock()
+
+	n.cmdline.BlockAppend(chunks)
+}
+
+// onCmdlineBlockHide: ["cmdline_block_hide"]
+func (n *NeoVim) onCmdlineBlockHide(_ []any) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+
+	n.cmdline.BlockHide()
+}
+
+// ─── Popupmenu protocol handlers ─────────────────────────────────────────────
+
+// onPopupmenuShow: ["popupmenu_show", items, selected, row, col, grid]
+// items: [[word, kind, menu, info], ...]
+// selected: zero-based index of initially selected item
+// row, col: anchor position
+// grid: grid number (-1 means cmdline grid)
+func (n *NeoVim) onPopupmenuShow(args []any) {
+	if len(args) < 5 {
+		return
+	}
+
+	// Parse items: [[word, kind, menu, info], ...]
+	itemsRaw, ok := args[0].([]any)
+	if !ok {
+		return
+	}
+
+	items := make([]PopupMenuItem, 0, len(itemsRaw))
+	for _, itemRaw := range itemsRaw {
+		item, ok := itemRaw.([]any)
+		if !ok || len(item) < 1 {
+			continue
+		}
+
+		pmi := PopupMenuItem{}
+
+		// item[0]: word (or abbr if present)
+		if word, ok := item[0].(string); ok {
+			pmi.Word = word
+		}
+
+		// item[1]: kind (optional)
+		if len(item) > 1 && item[1] != nil {
+			if kind, ok := item[1].(string); ok {
+				pmi.Kind = kind
+			}
+		}
+
+		// item[2]: menu (optional)
+		if len(item) > 2 && item[2] != nil {
+			if menu, ok := item[2].(string); ok {
+				pmi.Menu = menu
+			}
+		}
+
+		// item[3]: info (optional)
+		if len(item) > 3 && item[3] != nil {
+			if info, ok := item[3].(string); ok {
+				pmi.Info = info
+			}
+		}
+
+		items = append(items, pmi)
+	}
+
+	selected := toInt(args[1])
+	row := toInt(args[2])
+	col := toInt(args[3])
+	grid := toInt(args[4])
+
+	n.mu.Lock()
+	n.popupmenu.Show(items, selected, grid, col, row)
+	show := n.showOverlay
+	n.mu.Unlock()
+
+	if show != nil {
+		n.post(func(ctx *tui.UpdateCtx) {
+			// Read current overlay ID at execution time (not post time)
+			// This is critical to avoid race conditions where multiple show
+			// events post callbacks that all try to dismiss the same overlay
+			n.mu.Lock()
+			currentID := n.popupmenuOverlayID
+			dismissByID := n.dismissByID
+			n.mu.Unlock()
+
+			// Dismiss the current overlay by ID if we have one
+			if dismissByID != nil && currentID != 0 {
+				dismissByID(currentID)
+			}
+
+			// Dismiss any additional orphaned overlays
+			// (race condition can leave extra overlays that need cleaning)
+			n.mu.Lock()
+			dismiss := n.dismissOverlay
+			n.mu.Unlock()
+			if dismiss != nil {
+				// Try dismissing a few more times to clean up orphaned overlays
+				for i := 0; i < 3; i++ {
+					dismiss()
+				}
+			}
+
+			// Determine placement based on grid
+			var placement tui.Placement
+
+			n.mu.Lock()
+			cmdlineVisible := n.cmdline.Visible()
+			n.mu.Unlock()
+
+			if grid == -1 || cmdlineVisible {
+				// Cmdline popup: position below the cmdline (top-center)
+				placement = AnchoredBelow{
+					Grid: grid,
+					Col:  0, // center horizontally
+					Row:  0, // cmdline is at top, so below it
+				}
+			} else {
+				// Editor popup: position below cursor (1 row down from text)
+				placement = Anchored{
+					Grid:    grid,
+					Col:     col,
+					Row:     row,
+					OffsetY: 1,
+				}
+			}
+
+			// Show new overlay and track its ID
+			o := show(tui.OverlayOpts{
+				Root:  n.popupmenu,
+				Place: placement,
+			})
+			n.mu.Lock()
+			n.popupmenuOverlayID = o.ID()
+			n.mu.Unlock()
+		})
+	}
+}
+
+// onPopupmenuSelect: ["popupmenu_select", selected]
+// selected: zero-based index, -1 if no item selected
+func (n *NeoVim) onPopupmenuSelect(args []any) {
+	if len(args) < 1 {
+		return
+	}
+
+	selected := toInt(args[0])
+
+	n.mu.Lock()
+	n.popupmenu.Select(selected)
+	n.mu.Unlock()
+}
+
+// onPopupmenuHide: ["popupmenu_hide"]
+func (n *NeoVim) onPopupmenuHide(_ []any) {
+	n.mu.Lock()
+	dismissByID := n.dismissByID
+	overlayID := n.popupmenuOverlayID
+	dismiss := n.dismissOverlay
+	n.popupmenu.Hide()
+	n.mu.Unlock()
+
+	if dismissByID != nil && overlayID != 0 {
+		n.post(func(ctx *tui.UpdateCtx) {
+			// Dismiss by ID first
+			dismissByID(overlayID)
+
+			// Clean up any orphaned overlays
+			if dismiss != nil {
+				for i := 0; i < 3; i++ {
+					dismiss()
+				}
+			}
+
+			n.mu.Lock()
+			n.popupmenuOverlayID = 0
+			n.mu.Unlock()
+		})
+	} else if dismiss != nil {
+		// Even if we didn't have an ID, clean up orphaned overlays
+		n.post(func(ctx *tui.UpdateCtx) {
+			for i := 0; i < 3; i++ {
+				dismiss()
+			}
+			n.mu.Lock()
+			n.popupmenuOverlayID = 0
+			n.mu.Unlock()
+		})
+	}
+}
+
 // ─── Conversion helpers ───────────────────────────────────────────────────────
 
-func toInt(v interface{}) int {
+func toInt(v any) int {
 	switch x := v.(type) {
 	case int64:
 		return int(x)
@@ -509,7 +967,7 @@ func toInt(v interface{}) int {
 	return 0
 }
 
-func toUint32(v interface{}) uint32 {
+func toUint32(v any) uint32 {
 	switch x := v.(type) {
 	case int64:
 		if x < 0 {
@@ -534,6 +992,21 @@ func toUint32(v interface{}) uint32 {
 	}
 
 	return 0xffffffff
+}
+
+func toBool(v any) bool {
+	switch x := v.(type) {
+	case bool:
+		return x
+	case int64:
+		return x != 0
+	case int:
+		return x != 0
+	case float64:
+		return x != 0
+	}
+
+	return false
 }
 
 // ─── Color / style conversion ─────────────────────────────────────────────────
@@ -900,13 +1373,41 @@ func (n *NeoVim) handlePasteEvent(e tui.PasteEvent) bool {
 
 // SetPost wires up the app's Post function so that redraw events from Neovim
 // can schedule repaints on the app's event loop in a goroutine-safe way.
-// Call this before app.Run().
 func (n *NeoVim) SetPost(post func(fn func(*tui.UpdateCtx)) error) {
+	n.mu.Lock()
 	n.post = post
+	n.mu.Unlock()
+}
+
+// SetOverlayFuncs wires up overlay creation/dismissal functions.
+// These are used to display external widgets like the cmdline as overlays with proper z-ordering.
+func (n *NeoVim) SetOverlayFuncs(show func(opts tui.OverlayOpts) *tui.Overlay, dismiss func() *tui.Overlay, dismissByID func(id tui.ID) *tui.Overlay) {
+	n.showOverlay = show
+	n.dismissOverlay = dismiss
+	n.dismissByID = dismissByID
+}
+
+// Cmdline returns the externalized cmdline widget.
+func (n *NeoVim) Cmdline() *Cmdline {
+	return n.cmdline
+}
+
+// PopupMenu returns the externalized popup menu widget.
+func (n *NeoVim) PopupMenu() *PopupMenu {
+	return n.popupmenu
 }
 
 func (n *NeoVim) Resize(width, height int) error {
-	return n.nv.TryResizeUI(width, height)
+	// Run resize in a goroutine to avoid blocking.
+	// TryResizeUI is a blocking RPC call that waits for neovim's response.
+	// During initialization, neovim may be processing notifications but not
+	// responding to blocking requests, causing a deadlock.
+	go func() {
+		if err := n.nv.TryResizeUI(width, height); err != nil {
+			fmt.Fprintf(os.Stderr, "nvim TryResizeUI error: %v\n", err)
+		}
+	}()
+	return nil
 }
 
 func (n *NeoVim) SetOnQuit(fn func()) {
