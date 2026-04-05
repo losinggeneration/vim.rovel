@@ -1,0 +1,6 @@
+/go.work
+/go.work.sum
+/internal/cmd/apidump/
+/vim
+/vim-sdl
+/vim-sdl3
