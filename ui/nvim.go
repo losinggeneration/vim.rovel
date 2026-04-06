@@ -51,6 +51,10 @@ type NeoVim struct {
 	// Set via SetPost before the app runs.
 	post func(fn func(*tui.UpdateCtx)) error
 
+	// postInvalidateAll schedules a full repaint on the app's event loop.
+	// Set via SetPostInvalidateAll before the app runs.
+	postInvalidateAll func() error
+
 	// Overlay functions for cmdline display
 	showOverlay      func(opts tui.OverlayOpts) *tui.Overlay
 	dismissOverlay   func() *tui.Overlay
@@ -64,8 +68,9 @@ type NeoVim struct {
 	exited chan struct{}
 
 	// Lifecycle
-	mu     sync.Mutex
-	closed bool
+	mu        sync.Mutex
+	closed    bool
+	attachErr error // error from AttachUI if any
 }
 
 // Cell represents a single terminal cell on the Neovim grid.
@@ -140,26 +145,12 @@ func New(files ...string) (*NeoVim, error) {
 		}
 	}()
 
-	// Attach UI with ext_linegrid, ext_cmdline, ext_popupmenu, and ext_wildmenu enabled
-	// Note: ext_popupmenu handles insert-mode completion menus
-	// ext_wildmenu handles cmdline wild menu (Tab completion in cmdline)
-	options := map[string]any{
-		"rgb":           true,
-		"ext_linegrid":  true,
-		"ext_cmdline":   true,
-		"ext_popupmenu": true,
-		"ext_wildmenu":  true,
-	}
-	if err := v.AttachUI(nv.width, nv.height, options); err != nil {
-		v.Close()
-
-		return nil, fmt.Errorf("failed to attach UI: %w", err)
-	}
-
-	// Enable mouse support - required for scroll wheel and mouse events to work
-	if err := v.SetOption("mouse", "a"); err != nil {
-		debug.Printf("failed to enable mouse: %v", err)
-	}
+	// Run AttachUI in a goroutine to avoid potential deadlock.
+	// AttachUI blocks waiting for neovim's acknowledgment, but during file loading
+	// neovim may be busy processing file events. If the main thread blocks on
+	// AttachUI while neovim needs to send events to unblock it, we get a deadlock.
+	// By running AttachUI asynchronously, neovim can process events while we wait.
+	go nv.attachUI()
 
 	return nv, nil
 }
@@ -201,11 +192,9 @@ func (n *NeoVim) handleRedraw(updates ...[]any) {
 		}
 	}
 
-	// Trigger repaint via app.Post — goroutine-safe
-	if n.post != nil {
-		_ = n.post(func(ctx *tui.UpdateCtx) {
-			ctx.InvalidateAll()
-		})
+	// Trigger repaint via PostInvalidateAll — goroutine-safe
+	if n.postInvalidateAll != nil {
+		_ = n.postInvalidateAll()
 	}
 }
 
@@ -599,7 +588,7 @@ func (n *NeoVim) onCmdlineShow(args []any) {
 	n.mu.Unlock()
 
 	// Combine dismiss and show in the same Post to avoid race conditions
-	if show != nil {
+	if show != nil && n.post != nil {
 		n.post(func(ctx *tui.UpdateCtx) {
 			// Dismiss existing overlay first
 			if dismissByID != nil && existingID != 0 {
@@ -610,10 +599,11 @@ func (n *NeoVim) onCmdlineShow(args []any) {
 				Root:  n.cmdline,
 				Place: TopCentered{},
 			})
-			n.mu.Lock()
-			n.cmdlineOverlayID = o.ID()
-			n.mu.Unlock()
-			debug.Printf("cmdline_show: overlay ID=%d, rect=%v, preferred=%v", o.ID(), o.Rect(), n.cmdline.MinSize())
+			if o != nil {
+				n.mu.Lock()
+				n.cmdlineOverlayID = o.ID()
+				n.mu.Unlock()
+			}
 		})
 	}
 }
@@ -1132,8 +1122,8 @@ func (n *NeoVim) Paint(d tui.Drawer, ctx *tui.Ctx) {
 		return
 	}
 
-	p := tui.PainterFromDrawer(d)
-	if p == nil {
+	cd, ok := tui.CellDrawerOf(d)
+	if !ok {
 		// Fallback: basic text rendering without colors
 		for y := 0; y < n.height && y < len(n.grid); y++ {
 			row := make([]byte, 0, n.width)
@@ -1172,7 +1162,7 @@ func (n *NeoVim) Paint(d tui.Drawer, ctx *tui.Ctx) {
 			}
 
 			st := n.hlAttrToStyle(hl)
-			p.SetCell(n.rect.X+x, n.rect.Y+y, ch, st)
+			cd.SetCell(n.rect.X+x, n.rect.Y+y, ch, st)
 		}
 	}
 
@@ -1192,7 +1182,7 @@ func (n *NeoVim) Paint(d tui.Drawer, ctx *tui.Ctx) {
 
 		cst := n.hlAttrToStyle(hl)
 		cst.Attr ^= style.AttrReverse // toggle reverse for cursor
-		p.SetCell(n.rect.X+n.cursorCol, n.rect.Y+n.cursorRow, ch, cst)
+		cd.SetCell(n.rect.X+n.cursorCol, n.rect.Y+n.cursorRow, ch, cst)
 	}
 }
 
@@ -1390,6 +1380,15 @@ func (n *NeoVim) SetPost(post func(fn func(*tui.UpdateCtx)) error) {
 	n.mu.Unlock()
 }
 
+// SetPostInvalidateAll wires up the app's PostInvalidateAll function so that
+// redraw events from Neovim can request full repaints on the app's event loop
+// in a goroutine-safe way without needing to write callback boilerplate.
+func (n *NeoVim) SetPostInvalidateAll(postInvalidateAll func() error) {
+	n.mu.Lock()
+	n.postInvalidateAll = postInvalidateAll
+	n.mu.Unlock()
+}
+
 // SetOverlayFuncs wires up overlay creation/dismissal functions.
 // These are used to display external widgets like the cmdline as overlays with proper z-ordering.
 func (n *NeoVim) SetOverlayFuncs(show func(opts tui.OverlayOpts) *tui.Overlay, dismiss func() *tui.Overlay, dismissByID func(id tui.ID) *tui.Overlay) {
@@ -1406,6 +1405,35 @@ func (n *NeoVim) Cmdline() *Cmdline {
 // PopupMenu returns the externalized popup menu widget.
 func (n *NeoVim) PopupMenu() *PopupMenu {
 	return n.popupmenu
+}
+
+// attachUI runs AttachUI asynchronously in a goroutine.
+// This prevents deadlock when neovim is busy during file loading.
+func (n *NeoVim) attachUI() {
+	options := map[string]any{
+		"rgb":           true,
+		"ext_linegrid":  true,
+		"ext_cmdline":   true,
+		"ext_popupmenu": true,
+		"ext_wildmenu":  true,
+	}
+
+	n.mu.Lock()
+	nv := n.nv
+	n.mu.Unlock()
+
+	if err := nv.AttachUI(n.width, n.height, options); err != nil {
+		n.mu.Lock()
+		n.attachErr = fmt.Errorf("failed to attach UI: %w", err)
+		n.mu.Unlock()
+		nv.Close()
+		return
+	}
+
+	// Enable mouse support - required for scroll wheel and mouse events to work
+	if err := nv.SetOption("mouse", "a"); err != nil {
+		debug.Printf("failed to enable mouse: %v", err)
+	}
 }
 
 func (n *NeoVim) Resize(width, height int) error {

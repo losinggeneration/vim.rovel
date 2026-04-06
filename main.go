@@ -97,29 +97,23 @@ func main() {
 
 	nvimView = nv
 
-	// quitApp calls app.Quit() and then posts a no-op to wake the event loop.
-	// app.Quit() only sets running=false but does NOT wake the select loop.
-	// Without the wake, the loop stays blocked waiting for the next input event.
-	quitApp := func() {
-		app.Quit()
-		_ = app.Post(func(_ *tui.UpdateCtx) {}) // wake the event loop
-	}
-
-	// Set quit handler
-	nv.SetOnQuit(func() {
-		quitApp()
-	})
-
-	// Wire up app.Post so Neovim redraw events can trigger repaints
-	// from the Serve goroutine in a goroutine-safe way.
-	nv.SetPost(app.Post)
-
 	// Wire up overlay functions for cmdline display
 	nv.SetOverlayFuncs(
 		func(opts tui.OverlayOpts) *tui.Overlay { return app.ShowOverlay(opts) },
 		func() *tui.Overlay { return app.DismissOverlay() },
 		func(id tui.ID) *tui.Overlay { return app.DismissOverlayByID(id) },
 	)
+
+	// Wire up app.Post so Neovim redraw events can trigger repaints
+	// from the Serve goroutine in a goroutine-safe way.
+	nv.SetPost(app.Post)
+
+	// Wire up PostInvalidateAll so Neovim redraw events can trigger repaints
+	// from the Serve goroutine in a goroutine-safe way.
+	nv.SetPostInvalidateAll(app.PostInvalidateAll)
+
+	// Set quit handler - App.Quit() now wakes the event loop itself
+	nv.SetOnQuit(app.Quit)
 
 	// Set the NeoVim view as the root
 	app.SetRoot(nv)
@@ -142,7 +136,7 @@ func main() {
 	go func() {
 		<-sigCh
 
-		quitApp()
+		app.Quit()
 	}()
 
 	// Run the app
