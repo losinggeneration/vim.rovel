@@ -156,6 +156,11 @@ func New(files ...string) (*NeoVim, error) {
 		return nil, fmt.Errorf("failed to attach UI: %w", err)
 	}
 
+	// Enable mouse support - required for scroll wheel and mouse events to work
+	if err := v.SetOption("mouse", "a"); err != nil {
+		debug.Printf("failed to enable mouse: %v", err)
+	}
+
 	return nv, nil
 }
 
@@ -1315,13 +1320,15 @@ func keyEventToNvim(e tui.KeyEvent) string {
 
 func (n *NeoVim) handleMouseEvent(e tui.MouseEvent) bool {
 	gridX := e.X - n.rect.X
-
 	gridY := e.Y - n.rect.Y
+
+	// Check if mouse is outside our grid
 	if gridX < 0 || gridX >= n.width || gridY < 0 || gridY >= n.height {
 		return false
 	}
 
-	button := ""
+	// Map button to nvim format
+	var button string
 
 	switch e.Button {
 	case tui.MouseButtonLeft:
@@ -1330,33 +1337,37 @@ func (n *NeoVim) handleMouseEvent(e tui.MouseEvent) bool {
 		button = "middle"
 	case tui.MouseButtonRight:
 		button = "right"
-	case tui.MouseButtonWheelUp:
-		button = "wheelup"
-	case tui.MouseButtonWheelDown:
-		button = "wheeldown"
+	case tui.MouseButtonWheelUp, tui.MouseButtonWheelDown:
+		button = "wheel"
 	default:
 		return false
 	}
 
-	action := ""
+	// Map action to nvim format
+	var action string
 
-	switch e.Action {
-	case tui.MousePress:
+	switch {
+	case e.Button == tui.MouseButtonWheelUp:
+		action = "up"
+	case e.Button == tui.MouseButtonWheelDown:
+		action = "down"
+	case e.Action == tui.MousePress:
 		action = "press"
-	case tui.MouseRelease:
+	case e.Action == tui.MouseRelease:
 		action = "release"
-	case tui.MouseMove:
+	case e.Action == tui.MouseMove:
 		action = "move"
-	case tui.MouseDrag:
+	case e.Action == tui.MouseDrag:
 		action = "drag"
 	default:
 		return false
 	}
 
-	mouseEvent := fmt.Sprintf("\x1b[<%s.%s;%d;%dM", button, action, gridX+1, gridY+1)
-	_, _ = n.nv.Input(mouseEvent)
+	// Use InputMouse API - coordinates are 0-based for neovim input_mouse
+	// For non-multigrid, grid should be 0
+	err := n.nv.InputMouse(button, action, "", 0, gridY, gridX)
 
-	return true
+	return err == nil
 }
 
 func (n *NeoVim) handleResizeEvent(e tui.ResizeEvent) bool {
