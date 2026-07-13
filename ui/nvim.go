@@ -7,16 +7,16 @@ import (
 	"sync"
 	"time"
 
-	"github.com/losinggeneration/tui"
-	"github.com/losinggeneration/tui/geom"
-	"github.com/losinggeneration/tui/style"
+	"github.com/losinggeneration/rovel"
+	"github.com/losinggeneration/rovel/geom"
+	"github.com/losinggeneration/rovel/style"
 	"github.com/losinggeneration/vim.rovel/debug"
 	"github.com/neovim/go-client/nvim"
 )
 
 // NeoVim represents the embedded Neovim instance and its state.
 type NeoVim struct {
-	id tui.ID
+	id rovel.ID
 	nv *nvim.Nvim
 
 	// Grid dimensions
@@ -41,25 +41,25 @@ type NeoVim struct {
 
 	// External popupmenu widget
 	popupmenu          *PopupMenu
-	popupmenuOverlay   *tui.Overlay
-	popupmenuOverlayID tui.ID // track current popupmenu overlay ID
+	popupmenuOverlay   *rovel.Overlay
+	popupmenuOverlayID rovel.ID // track current popupmenu overlay ID
 
 	// View geometry
 	rect geom.Rect
 
 	// post schedules a callback on the app's event loop (goroutine-safe).
 	// Set via SetPost before the app runs.
-	post func(fn func(*tui.UpdateCtx)) error
+	post func(fn func(*rovel.UpdateCtx)) error
 
 	// postInvalidateAll schedules a full repaint on the app's event loop.
 	// Set via SetPostInvalidateAll before the app runs.
 	postInvalidateAll func() error
 
 	// Overlay functions for cmdline display
-	showOverlay      func(opts tui.OverlayOpts) *tui.Overlay
-	dismissOverlay   func() *tui.Overlay
-	dismissByID      func(id tui.ID) *tui.Overlay
-	cmdlineOverlayID tui.ID // track current cmdline overlay ID
+	showOverlay      func(opts rovel.OverlayOpts) *rovel.Overlay
+	dismissOverlay   func() *rovel.Overlay
+	dismissByID      func(id rovel.ID) *rovel.Overlay
+	cmdlineOverlayID rovel.ID // track current cmdline overlay ID
 
 	// Quit callback
 	onQuit func()
@@ -108,7 +108,7 @@ func New(files ...string) (*NeoVim, error) {
 	}
 
 	nv := &NeoVim{
-		id:      tui.NewID(),
+		id:      rovel.NewID(),
 		nv:      v,
 		width:   80,
 		height:  24,
@@ -589,13 +589,13 @@ func (n *NeoVim) onCmdlineShow(args []any) {
 
 	// Combine dismiss and show in the same Post to avoid race conditions
 	if show != nil && n.post != nil {
-		n.post(func(ctx *tui.UpdateCtx) {
+		n.post(func(ctx *rovel.UpdateCtx) {
 			// Dismiss existing overlay first
 			if dismissByID != nil && existingID != 0 {
 				dismissByID(existingID)
 			}
 			// Show new overlay and track its ID
-			o := show(tui.OverlayOpts{
+			o := show(rovel.OverlayOpts{
 				Root:  n.cmdline,
 				Place: TopCentered{},
 			})
@@ -655,7 +655,7 @@ func (n *NeoVim) onCmdlineHide(args []any) {
 	n.mu.Unlock()
 
 	if dismissByID != nil && overlayID != 0 {
-		n.post(func(ctx *tui.UpdateCtx) {
+		n.post(func(ctx *rovel.UpdateCtx) {
 			dismissByID(overlayID)
 			n.mu.Lock()
 			n.cmdlineOverlayID = 0
@@ -831,7 +831,7 @@ func (n *NeoVim) onPopupmenuShow(args []any) {
 	n.mu.Unlock()
 
 	if show != nil {
-		n.post(func(ctx *tui.UpdateCtx) {
+		n.post(func(ctx *rovel.UpdateCtx) {
 			// Read current overlay ID at execution time (not post time)
 			// This is critical to avoid race conditions where multiple show
 			// events post callbacks that all try to dismiss the same overlay
@@ -858,7 +858,7 @@ func (n *NeoVim) onPopupmenuShow(args []any) {
 			}
 
 			// Determine placement based on grid
-			var placement tui.Placement
+			var placement rovel.Placement
 
 			n.mu.Lock()
 			cmdlineVisible := n.cmdline.Visible()
@@ -882,7 +882,7 @@ func (n *NeoVim) onPopupmenuShow(args []any) {
 			}
 
 			// Show new overlay and track its ID
-			o := show(tui.OverlayOpts{
+			o := show(rovel.OverlayOpts{
 				Root:  n.popupmenu,
 				Place: placement,
 			})
@@ -917,7 +917,7 @@ func (n *NeoVim) onPopupmenuHide(_ []any) {
 	n.mu.Unlock()
 
 	if dismissByID != nil && overlayID != 0 {
-		n.post(func(ctx *tui.UpdateCtx) {
+		n.post(func(ctx *rovel.UpdateCtx) {
 			// Dismiss by ID first
 			dismissByID(overlayID)
 
@@ -934,7 +934,7 @@ func (n *NeoVim) onPopupmenuHide(_ []any) {
 		})
 	} else if dismiss != nil {
 		// Even if we didn't have an ID, clean up orphaned overlays
-		n.post(func(ctx *tui.UpdateCtx) {
+		n.post(func(ctx *rovel.UpdateCtx) {
 			for i := 0; i < 3; i++ {
 				dismiss()
 			}
@@ -1070,9 +1070,9 @@ func nvimColorToTui(color uint32) style.Color {
 	return style.ColorRGB(r, g, b)
 }
 
-// ─── tui.View interface ───────────────────────────────────────────────────────
+// ─── rovel.View interface ───────────────────────────────────────────────────────
 
-func (n *NeoVim) ID() tui.ID         { return n.id }
+func (n *NeoVim) ID() rovel.ID         { return n.id }
 func (n *NeoVim) MinSize() geom.Size { return geom.Size{W: 40, H: 10} }
 func (n *NeoVim) Focusable() bool    { return true }
 func (n *NeoVim) Layout(r geom.Rect) {
@@ -1113,7 +1113,7 @@ func (n *NeoVim) tryResize(r geom.Rect) {
 	n.nv.TryResizeUI(w, h)
 }
 
-func (n *NeoVim) Paint(d tui.Drawer, ctx *tui.Ctx) {
+func (n *NeoVim) Paint(d rovel.Drawer, ctx *rovel.Ctx) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 
@@ -1122,7 +1122,7 @@ func (n *NeoVim) Paint(d tui.Drawer, ctx *tui.Ctx) {
 		return
 	}
 
-	cd, ok := tui.CellDrawerOf(d)
+	cd, ok := rovel.CellDrawerOf(d)
 	if !ok {
 		// Fallback: basic text rendering without colors
 		for y := 0; y < n.height && y < len(n.grid); y++ {
@@ -1187,22 +1187,22 @@ func (n *NeoVim) Paint(d tui.Drawer, ctx *tui.Ctx) {
 }
 
 // Handle processes TUI events and forwards them to Neovim.
-func (n *NeoVim) Handle(e tui.Event, ctx *tui.Ctx) bool {
+func (n *NeoVim) Handle(e rovel.Event, ctx *rovel.Ctx) bool {
 	switch evt := e.(type) {
-	case tui.KeyEvent:
+	case rovel.KeyEvent:
 		return n.handleKeyEvent(evt)
-	case tui.MouseEvent:
+	case rovel.MouseEvent:
 		return n.handleMouseEvent(evt)
-	case tui.ResizeEvent:
+	case rovel.ResizeEvent:
 		return n.handleResizeEvent(evt)
-	case tui.PasteEvent:
+	case rovel.PasteEvent:
 		return n.handlePasteEvent(evt)
 	}
 
 	return false
 }
 
-func (n *NeoVim) handleKeyEvent(e tui.KeyEvent) bool {
+func (n *NeoVim) handleKeyEvent(e rovel.KeyEvent) bool {
 	input := keyEventToNvim(e)
 	if input == "" {
 		return false
@@ -1213,74 +1213,74 @@ func (n *NeoVim) handleKeyEvent(e tui.KeyEvent) bool {
 	return err == nil
 }
 
-func keyEventToNvim(e tui.KeyEvent) string {
+func keyEventToNvim(e rovel.KeyEvent) string {
 	// Use Neovim key notation for special keys.
 	// nvim_input understands <CR>, <Esc>, <BS>, <Tab>, <Up>, etc.
 	switch e.Key {
-	case tui.KeyNone:
+	case rovel.KeyNone:
 		return ""
-	case tui.KeyEnter:
+	case rovel.KeyEnter:
 		return "<CR>"
-	case tui.KeyEsc:
+	case rovel.KeyEsc:
 		return "<Esc>"
-	case tui.KeyBackspace:
+	case rovel.KeyBackspace:
 		return "<BS>"
-	case tui.KeyTab:
+	case rovel.KeyTab:
 		return "<Tab>"
-	case tui.KeyUp:
+	case rovel.KeyUp:
 		return "<Up>"
-	case tui.KeyDown:
+	case rovel.KeyDown:
 		return "<Down>"
-	case tui.KeyRight:
+	case rovel.KeyRight:
 		return "<Right>"
-	case tui.KeyLeft:
+	case rovel.KeyLeft:
 		return "<Left>"
-	case tui.KeyHome:
+	case rovel.KeyHome:
 		return "<Home>"
-	case tui.KeyEnd:
+	case rovel.KeyEnd:
 		return "<End>"
-	case tui.KeyInsert:
+	case rovel.KeyInsert:
 		return "<Insert>"
-	case tui.KeyDelete:
+	case rovel.KeyDelete:
 		return "<Del>"
-	case tui.KeyPageUp:
+	case rovel.KeyPageUp:
 		return "<PageUp>"
-	case tui.KeyPageDown:
+	case rovel.KeyPageDown:
 		return "<PageDown>"
-	case tui.KeyF1:
+	case rovel.KeyF1:
 		return "<F1>"
-	case tui.KeyF2:
+	case rovel.KeyF2:
 		return "<F2>"
-	case tui.KeyF3:
+	case rovel.KeyF3:
 		return "<F3>"
-	case tui.KeyF4:
+	case rovel.KeyF4:
 		return "<F4>"
-	case tui.KeyF5:
+	case rovel.KeyF5:
 		return "<F5>"
-	case tui.KeyF6:
+	case rovel.KeyF6:
 		return "<F6>"
-	case tui.KeyF7:
+	case rovel.KeyF7:
 		return "<F7>"
-	case tui.KeyF8:
+	case rovel.KeyF8:
 		return "<F8>"
-	case tui.KeyF9:
+	case rovel.KeyF9:
 		return "<F9>"
-	case tui.KeyF10:
+	case rovel.KeyF10:
 		return "<F10>"
-	case tui.KeyF11:
+	case rovel.KeyF11:
 		return "<F11>"
-	case tui.KeyF12:
+	case rovel.KeyF12:
 		return "<F12>"
-	case tui.KeyShiftTab:
+	case rovel.KeyShiftTab:
 		return "<S-Tab>"
-	case tui.KeyCtrlC:
+	case rovel.KeyCtrlC:
 		return "<C-c>"
 	}
 
-	if e.Key == tui.KeyRune {
+	if e.Key == rovel.KeyRune {
 		r := e.Rune
 		// Handle Ctrl+key combinations
-		if e.Mod&tui.ModCtrl != 0 {
+		if e.Mod&rovel.ModCtrl != 0 {
 			if r >= 'a' && r <= 'z' {
 				return fmt.Sprintf("<C-%c>", r)
 			}
@@ -1290,7 +1290,7 @@ func keyEventToNvim(e tui.KeyEvent) string {
 			}
 		}
 		// Handle Alt+key combinations
-		if e.Mod&tui.ModAlt != 0 {
+		if e.Mod&rovel.ModAlt != 0 {
 			return fmt.Sprintf("<M-%c>", r)
 		}
 		// Literal '<' must be encoded as <LT>
@@ -1308,7 +1308,7 @@ func keyEventToNvim(e tui.KeyEvent) string {
 	return ""
 }
 
-func (n *NeoVim) handleMouseEvent(e tui.MouseEvent) bool {
+func (n *NeoVim) handleMouseEvent(e rovel.MouseEvent) bool {
 	gridX := e.X - n.rect.X
 	gridY := e.Y - n.rect.Y
 
@@ -1321,13 +1321,13 @@ func (n *NeoVim) handleMouseEvent(e tui.MouseEvent) bool {
 	var button string
 
 	switch e.Button {
-	case tui.MouseButtonLeft:
+	case rovel.MouseButtonLeft:
 		button = "left"
-	case tui.MouseButtonMiddle:
+	case rovel.MouseButtonMiddle:
 		button = "middle"
-	case tui.MouseButtonRight:
+	case rovel.MouseButtonRight:
 		button = "right"
-	case tui.MouseButtonWheelUp, tui.MouseButtonWheelDown:
+	case rovel.MouseButtonWheelUp, rovel.MouseButtonWheelDown:
 		button = "wheel"
 	default:
 		return false
@@ -1337,17 +1337,17 @@ func (n *NeoVim) handleMouseEvent(e tui.MouseEvent) bool {
 	var action string
 
 	switch {
-	case e.Button == tui.MouseButtonWheelUp:
+	case e.Button == rovel.MouseButtonWheelUp:
 		action = "up"
-	case e.Button == tui.MouseButtonWheelDown:
+	case e.Button == rovel.MouseButtonWheelDown:
 		action = "down"
-	case e.Action == tui.MousePress:
+	case e.Action == rovel.MousePress:
 		action = "press"
-	case e.Action == tui.MouseRelease:
+	case e.Action == rovel.MouseRelease:
 		action = "release"
-	case e.Action == tui.MouseMove:
+	case e.Action == rovel.MouseMove:
 		action = "move"
-	case e.Action == tui.MouseDrag:
+	case e.Action == rovel.MouseDrag:
 		action = "drag"
 	default:
 		return false
@@ -1360,13 +1360,13 @@ func (n *NeoVim) handleMouseEvent(e tui.MouseEvent) bool {
 	return err == nil
 }
 
-func (n *NeoVim) handleResizeEvent(e tui.ResizeEvent) bool {
+func (n *NeoVim) handleResizeEvent(e rovel.ResizeEvent) bool {
 	// Resize is handled by RootView.Handle which uses the view's rect.
 	// This is a no-op to satisfy the Handle interface.
 	return false
 }
 
-func (n *NeoVim) handlePasteEvent(e tui.PasteEvent) bool {
+func (n *NeoVim) handlePasteEvent(e rovel.PasteEvent) bool {
 	return true
 }
 
@@ -1374,7 +1374,7 @@ func (n *NeoVim) handlePasteEvent(e tui.PasteEvent) bool {
 
 // SetPost wires up the app's Post function so that redraw events from Neovim
 // can schedule repaints on the app's event loop in a goroutine-safe way.
-func (n *NeoVim) SetPost(post func(fn func(*tui.UpdateCtx)) error) {
+func (n *NeoVim) SetPost(post func(fn func(*rovel.UpdateCtx)) error) {
 	n.mu.Lock()
 	n.post = post
 	n.mu.Unlock()
@@ -1391,7 +1391,7 @@ func (n *NeoVim) SetPostInvalidateAll(postInvalidateAll func() error) {
 
 // SetOverlayFuncs wires up overlay creation/dismissal functions.
 // These are used to display external widgets like the cmdline as overlays with proper z-ordering.
-func (n *NeoVim) SetOverlayFuncs(show func(opts tui.OverlayOpts) *tui.Overlay, dismiss func() *tui.Overlay, dismissByID func(id tui.ID) *tui.Overlay) {
+func (n *NeoVim) SetOverlayFuncs(show func(opts rovel.OverlayOpts) *rovel.Overlay, dismiss func() *rovel.Overlay, dismissByID func(id rovel.ID) *rovel.Overlay) {
 	n.showOverlay = show
 	n.dismissOverlay = dismiss
 	n.dismissByID = dismissByID

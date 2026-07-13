@@ -8,8 +8,8 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/losinggeneration/tui"
-	"github.com/losinggeneration/tui/backend/ansi"
+	"github.com/losinggeneration/rovel"
+	"github.com/losinggeneration/rovel/backend/ansi"
 	"github.com/losinggeneration/vim.rovel/ui"
 	"golang.org/x/sys/unix"
 )
@@ -21,8 +21,8 @@ func main() {
 
 	// Build AppOpts, overriding the backend when stdio is not attached to a tty
 	// (for example when invoked via xargs or with piped input).
-	appOpts := tui.AppOpts{
-		Input: tui.InputOpts{
+	appOpts := rovel.AppOpts{
+		Input: rovel.InputOpts{
 			Mouse:          true,
 			BracketedPaste: true,
 		},
@@ -53,8 +53,8 @@ func main() {
 		appOpts.Backend = b
 	}
 
-	// Create the tui.App first so we can reference it in callbacks
-	app, err := tui.New(appOpts)
+	// Create the rovel.App first so we can reference it in callbacks
+	app, err := rovel.New(appOpts)
 	if err != nil {
 		if tty != nil {
 			_ = tty.Close()
@@ -99,9 +99,9 @@ func main() {
 
 	// Wire up overlay functions for cmdline display
 	nv.SetOverlayFuncs(
-		func(opts tui.OverlayOpts) *tui.Overlay { return app.ShowOverlay(opts) },
-		func() *tui.Overlay { return app.DismissOverlay() },
-		func(id tui.ID) *tui.Overlay { return app.DismissOverlayByID(id) },
+		func(opts rovel.OverlayOpts) *rovel.Overlay { return app.ShowOverlay(opts) },
+		func() *rovel.Overlay { return app.DismissOverlay() },
+		func(id rovel.ID) *rovel.Overlay { return app.DismissOverlayByID(id) },
 	)
 
 	// Wire up app.Post so Neovim redraw events can trigger repaints

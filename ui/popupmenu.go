@@ -2,16 +2,16 @@
 package ui
 
 import (
-	"github.com/losinggeneration/tui"
-	"github.com/losinggeneration/tui/geom"
-	"github.com/losinggeneration/tui/style"
-	"github.com/losinggeneration/tui/text"
+	"github.com/losinggeneration/rovel"
+	"github.com/losinggeneration/rovel/geom"
+	"github.com/losinggeneration/rovel/style"
+	"github.com/losinggeneration/rovel/text"
 )
 
 // PopupMenu represents the externalized popup menu widget.
 // It displays completion suggestions either below cmdline or below editor text.
 type PopupMenu struct {
-	id tui.ID
+	id rovel.ID
 
 	// Menu state
 	visible  bool
@@ -48,20 +48,20 @@ type PopupMenuItem struct {
 // NewPopupMenu creates a new PopupMenu widget.
 func NewPopupMenu() *PopupMenu {
 	return &PopupMenu{
-		id:       tui.NewID(),
+		id:       rovel.NewID(),
 		visible:  false,
 		selected: -1,
 	}
 }
 
-func (p *PopupMenu) ID() tui.ID         { return p.id }
+func (p *PopupMenu) ID() rovel.ID         { return p.id }
 func (p *PopupMenu) Rect() geom.Rect    { return p.rect }
 func (p *PopupMenu) Layout(r geom.Rect) { p.rect = r }
 func (p *PopupMenu) Focusable() bool    { return p.visible }
 func (p *PopupMenu) Visible() bool      { return p.visible }
 
 // Children returns nil as PopupMenu is a leaf widget.
-func (p *PopupMenu) Children() []tui.View { return nil }
+func (p *PopupMenu) Children() []rovel.View { return nil }
 
 // MinSize returns the minimum size for the popup menu.
 func (p *PopupMenu) MinSize() geom.Size {
@@ -109,7 +109,7 @@ func (p *PopupMenu) PreferredSize() geom.Size {
 }
 
 // Paint renders the popup menu widget.
-func (p *PopupMenu) Paint(d tui.Drawer, ctx *tui.Ctx) {
+func (p *PopupMenu) Paint(d rovel.Drawer, ctx *rovel.Ctx) {
 	if !p.visible || p.rect.W <= 0 || len(p.items) == 0 {
 		return
 	}
@@ -122,9 +122,9 @@ func (p *PopupMenu) Paint(d tui.Drawer, ctx *tui.Ctx) {
 	d.FillRect(p.rect, surfSt)
 
 	// Draw border
-	d.DrawBorder(p.rect, tui.BoxStyle{
-		Glyphs: tui.BoxGlyphsLight,
-		Edges:  tui.BoxEdgesAll,
+	d.DrawBorder(p.rect, rovel.BoxStyle{
+		Glyphs: rovel.BoxGlyphsLight,
+		Edges:  rovel.BoxEdgesAll,
 		Style:  borderSt,
 	})
 
@@ -201,7 +201,7 @@ func (p *PopupMenu) Paint(d tui.Drawer, ctx *tui.Ctx) {
 }
 
 // drawScrollbar draws a scrollbar on the right side.
-func (p *PopupMenu) drawScrollbar(d tui.Drawer, scrollSt style.Style, inner geom.Rect) {
+func (p *PopupMenu) drawScrollbar(d rovel.Drawer, scrollSt style.Style, inner geom.Rect) {
 	// Only draw if there are more items than visible
 	if len(p.items) <= inner.H {
 		return
@@ -240,15 +240,15 @@ func (p *PopupMenu) drawScrollbar(d tui.Drawer, scrollSt style.Style, inner geom
 }
 
 // Handle processes events for the popup menu.
-func (p *PopupMenu) Handle(e tui.Event, ctx *tui.Ctx) bool {
+func (p *PopupMenu) Handle(e rovel.Event, ctx *rovel.Ctx) bool {
 	if !p.visible {
 		return false
 	}
 
 	switch e := e.(type) {
-	case tui.MouseEvent:
+	case rovel.MouseEvent:
 		return p.handleMouse(e, ctx)
-	case tui.KeyEvent:
+	case rovel.KeyEvent:
 		return p.handleKey(e, ctx)
 	}
 
@@ -256,9 +256,9 @@ func (p *PopupMenu) Handle(e tui.Event, ctx *tui.Ctx) bool {
 }
 
 // handleMouse handles mouse events on the popup menu.
-func (p *PopupMenu) handleMouse(e tui.MouseEvent, ctx *tui.Ctx) bool {
+func (p *PopupMenu) handleMouse(e rovel.MouseEvent, ctx *rovel.Ctx) bool {
 	// Click on an item to select it
-	if e.Button == tui.MouseButtonLeft && e.Action == tui.MousePress {
+	if e.Button == rovel.MouseButtonLeft && e.Action == rovel.MousePress {
 		itemY := int(e.Y) - p.rect.Y - 1
 		if itemY >= 0 && itemY < len(p.items) && itemY < int(p.rect.H-2) {
 			p.selected = itemY
@@ -272,7 +272,7 @@ func (p *PopupMenu) handleMouse(e tui.MouseEvent, ctx *tui.Ctx) bool {
 }
 
 // handleKey handles key events.
-func (p *PopupMenu) handleKey(e tui.KeyEvent, ctx *tui.Ctx) bool {
+func (p *PopupMenu) handleKey(e rovel.KeyEvent, ctx *rovel.Ctx) bool {
 	// Navigation keys would be handled here
 	// For now, events fall through to nvim for processing
 	return false
@@ -349,7 +349,7 @@ func (p *PopupMenu) AnchorY() int {
 }
 
 // resolveSurfaceStyle returns the surface style for the popup menu.
-func (p *PopupMenu) resolveSurfaceStyle(ctx *tui.Ctx) style.Style {
+func (p *PopupMenu) resolveSurfaceStyle(ctx *rovel.Ctx) style.Style {
 	if p.surfaceStyle.FG != 0 || p.surfaceStyle.BG != 0 {
 		return p.surfaceStyle
 	}
@@ -363,7 +363,7 @@ func (p *PopupMenu) resolveSurfaceStyle(ctx *tui.Ctx) style.Style {
 }
 
 // resolveBorderStyle returns the border style for the popup menu.
-func (p *PopupMenu) resolveBorderStyle(ctx *tui.Ctx) style.Style {
+func (p *PopupMenu) resolveBorderStyle(ctx *rovel.Ctx) style.Style {
 	if p.borderStyle.FG != 0 || p.borderStyle.BG != 0 {
 		return p.borderStyle
 	}
@@ -377,7 +377,7 @@ func (p *PopupMenu) resolveBorderStyle(ctx *tui.Ctx) style.Style {
 }
 
 // resolveSelectedStyle returns the selected item style.
-func (p *PopupMenu) resolveSelectedStyle(ctx *tui.Ctx) style.Style {
+func (p *PopupMenu) resolveSelectedStyle(ctx *rovel.Ctx) style.Style {
 	if p.selectedStyle.FG != 0 || p.selectedStyle.BG != 0 {
 		return p.selectedStyle
 	}
@@ -392,7 +392,7 @@ func (p *PopupMenu) resolveSelectedStyle(ctx *tui.Ctx) style.Style {
 
 // resolveSelectedColors returns the foreground and background colors for
 // selected items, respecting theme colors with sensible defaults.
-func (p *PopupMenu) resolveSelectedColors(ctx *tui.Ctx, isSelected bool) style.Style {
+func (p *PopupMenu) resolveSelectedColors(ctx *rovel.Ctx, isSelected bool) style.Style {
 	if !isSelected {
 		// Non-selected items use surface style
 		return p.resolveSurfaceStyle(ctx)
@@ -431,7 +431,7 @@ type Anchored struct {
 }
 
 // Resolve returns a rect positioned below the anchor point.
-func (a Anchored) Resolve(root tui.View, screenSize geom.Size) geom.Rect {
+func (a Anchored) Resolve(root rovel.View, screenSize geom.Size) geom.Rect {
 	sz := root.MinSize()
 
 	// Check if view has PreferredSize method
@@ -481,7 +481,7 @@ type AnchoredBelow struct {
 }
 
 // Resolve returns a rect below the anchor point.
-func (a AnchoredBelow) Resolve(root tui.View, screenSize geom.Size) geom.Rect {
+func (a AnchoredBelow) Resolve(root rovel.View, screenSize geom.Size) geom.Rect {
 	sz := root.MinSize()
 
 	// Check if view has PreferredSize method

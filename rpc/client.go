@@ -206,7 +206,7 @@ func (c *Client) readLoop() {
 		case TypeNotify:
 			c.handleIncomingNotification(msg)
 		default:
-			fmt.Printf("unknown message type: %d\n", msgType)
+			fmt.Printf("unknown message type: %v\n", msgType)
 
 			continue
 		}

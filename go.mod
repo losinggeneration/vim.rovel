@@ -3,7 +3,7 @@ module github.com/losinggeneration/vim.rovel
 go 1.25.6
 
 require (
-	github.com/losinggeneration/tui v0.0.0
+	github.com/losinggeneration/rovel v0.0.0
 	github.com/neovim/go-client v1.2.1
 	github.com/shamaton/msgpack/v2 v2.4.0
 	golang.org/x/sys v0.41.0

@@ -2,16 +2,16 @@
 package ui
 
 import (
-	"github.com/losinggeneration/tui"
-	"github.com/losinggeneration/tui/geom"
-	"github.com/losinggeneration/tui/style"
-	"github.com/losinggeneration/tui/text"
+	"github.com/losinggeneration/rovel"
+	"github.com/losinggeneration/rovel/geom"
+	"github.com/losinggeneration/rovel/style"
+	"github.com/losinggeneration/rovel/text"
 )
 
 // Cmdline represents the externalized command line widget.
 // It displays a modal overlay at the top-center of the screen (VSCode-style).
 type Cmdline struct {
-	id tui.ID
+	id rovel.ID
 
 	// Cmdline state
 	visible     bool
@@ -51,20 +51,20 @@ type SpecialChar struct {
 // NewCmdline creates a new Cmdline widget.
 func NewCmdline() *Cmdline {
 	return &Cmdline{
-		id:      tui.NewID(),
+		id:      rovel.NewID(),
 		visible: false,
 		level:   0,
 	}
 }
 
-func (c *Cmdline) ID() tui.ID            { return c.id }
+func (c *Cmdline) ID() rovel.ID            { return c.id }
 func (c *Cmdline) Rect() geom.Rect       { return c.rect }
 func (c *Cmdline) Layout(r geom.Rect)    { c.rect = r }
 func (c *Cmdline) Focusable() bool       { return c.visible }
 func (c *Cmdline) IsTextInputMode() bool { return c.visible }
 
 // Children returns nil as Cmdline is a leaf widget.
-func (c *Cmdline) Children() []tui.View { return nil }
+func (c *Cmdline) Children() []rovel.View { return nil }
 
 // MinSize returns the minimum size for the cmdline.
 func (c *Cmdline) MinSize() geom.Size {
@@ -108,7 +108,7 @@ func (c *Cmdline) measureContentWidth() int {
 }
 
 // Paint renders the cmdline widget.
-func (c *Cmdline) Paint(d tui.Drawer, ctx *tui.Ctx) {
+func (c *Cmdline) Paint(d rovel.Drawer, ctx *rovel.Ctx) {
 	if !c.visible || c.rect.W <= 0 {
 		return
 	}
@@ -135,9 +135,9 @@ func (c *Cmdline) Paint(d tui.Drawer, ctx *tui.Ctx) {
 		W: c.rect.W,
 		H: innerH,
 	}
-	d.DrawBorder(borderRect, tui.BoxStyle{
-		Glyphs: tui.BoxGlyphsLight,
-		Edges:  tui.BoxEdgesAll,
+	d.DrawBorder(borderRect, rovel.BoxStyle{
+		Glyphs: rovel.BoxGlyphsLight,
+		Edges:  rovel.BoxEdgesAll,
 		Style:  borderSt,
 	})
 
@@ -151,7 +151,7 @@ func (c *Cmdline) Paint(d tui.Drawer, ctx *tui.Ctx) {
 }
 
 // drawContent draws the main cmdline content.
-func (c *Cmdline) drawContent(d tui.Drawer, ctx *tui.Ctx, baseStyle style.Style, height int) {
+func (c *Cmdline) drawContent(d rovel.Drawer, ctx *rovel.Ctx, baseStyle style.Style, height int) {
 	if height < 1 {
 		return
 	}
@@ -238,7 +238,7 @@ func (c *Cmdline) calculateCursorX(inner geom.Rect) int {
 }
 
 // drawBlockLines draws the context block lines (for function definitions, etc.).
-func (c *Cmdline) drawBlockLines(d tui.Drawer, ctx *tui.Ctx, surfSt, borderSt style.Style) {
+func (c *Cmdline) drawBlockLines(d rovel.Drawer, ctx *rovel.Ctx, surfSt, borderSt style.Style) {
 	if !c.blockVisible || len(c.blockLines) == 0 {
 		return
 	}
@@ -278,7 +278,7 @@ func (c *Cmdline) drawBlockLines(d tui.Drawer, ctx *tui.Ctx, surfSt, borderSt st
 }
 
 // getChunkStyle returns the style for a chunk based on its highlight ID.
-func (c *Cmdline) getChunkStyle(hlID int, ctx *tui.Ctx) style.Style {
+func (c *Cmdline) getChunkStyle(hlID int, ctx *rovel.Ctx) style.Style {
 	// Default to base style
 	st := ctx.Theme.Base
 
@@ -305,13 +305,13 @@ func (c *Cmdline) getChunkStyle(hlID int, ctx *tui.Ctx) style.Style {
 }
 
 // Handle processes events for the cmdline.
-func (c *Cmdline) Handle(e tui.Event, ctx *tui.Ctx) bool {
+func (c *Cmdline) Handle(e rovel.Event, ctx *rovel.Ctx) bool {
 	if !c.visible {
 		return false
 	}
 
 	switch e := e.(type) {
-	case tui.MouseEvent:
+	case rovel.MouseEvent:
 		return c.handleMouse(e, ctx)
 	}
 
@@ -319,9 +319,9 @@ func (c *Cmdline) Handle(e tui.Event, ctx *tui.Ctx) bool {
 }
 
 // handleMouse handles mouse events on the cmdline.
-func (c *Cmdline) handleMouse(e tui.MouseEvent, ctx *tui.Ctx) bool {
+func (c *Cmdline) handleMouse(e rovel.MouseEvent, ctx *rovel.Ctx) bool {
 	// Click on cmdline focuses it
-	if e.Button == tui.MouseButtonLeft && e.Action == tui.MousePress {
+	if e.Button == rovel.MouseButtonLeft && e.Action == rovel.MousePress {
 		if ctx != nil && ctx.RequestFocus != nil {
 			ctx.RequestFocus(c.id)
 		}
@@ -408,7 +408,7 @@ func (c *Cmdline) Visible() bool {
 }
 
 // resolveSurfaceStyle returns the surface style for the cmdline.
-func (c *Cmdline) resolveSurfaceStyle(ctx *tui.Ctx) style.Style {
+func (c *Cmdline) resolveSurfaceStyle(ctx *rovel.Ctx) style.Style {
 	if c.surfaceStyle.FG != 0 || c.surfaceStyle.BG != 0 {
 		return c.surfaceStyle
 	}
@@ -422,7 +422,7 @@ func (c *Cmdline) resolveSurfaceStyle(ctx *tui.Ctx) style.Style {
 }
 
 // resolveBorderStyle returns the border style for the cmdline.
-func (c *Cmdline) resolveBorderStyle(ctx *tui.Ctx) style.Style {
+func (c *Cmdline) resolveBorderStyle(ctx *rovel.Ctx) style.Style {
 	if c.borderStyle.FG != 0 || c.borderStyle.BG != 0 {
 		return c.borderStyle
 	}
@@ -455,7 +455,7 @@ func isWarningHlID(hlID int) bool {
 type TopCentered struct{}
 
 // Resolve returns a rect centered horizontally at the top of the screen.
-func (TopCentered) Resolve(root tui.View, screenSize geom.Size) geom.Rect {
+func (TopCentered) Resolve(root rovel.View, screenSize geom.Size) geom.Rect {
 	sz := root.MinSize()
 
 	// Check if view has PreferredSize method
