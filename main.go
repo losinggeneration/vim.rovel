@@ -16,17 +16,17 @@ import (
 
 var nvimView *ui.NeoVim
 
+// Build AppOpts, overriding the backend when stdio is not attached to a tty
+// (for example when invoked via xargs or with piped input).
+var appOpts = rovel.AppOpts{
+	Input: rovel.InputOpts{
+		Mouse:          true,
+		BracketedPaste: true,
+	},
+}
+
 func main() {
 	flag.Parse()
-
-	// Build AppOpts, overriding the backend when stdio is not attached to a tty
-	// (for example when invoked via xargs or with piped input).
-	appOpts := rovel.AppOpts{
-		Input: rovel.InputOpts{
-			Mouse:          true,
-			BracketedPaste: true,
-		},
-	}
 
 	var tty *os.File
 
