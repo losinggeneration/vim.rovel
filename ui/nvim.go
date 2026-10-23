@@ -75,8 +75,9 @@ type NeoVim struct {
 
 // Cell represents a single terminal cell on the Neovim grid.
 type Cell struct {
-	Char rune
-	HlID int // highlight id from hl_attr_define
+	Char     rune
+	HlID     int // highlight id from hl_attr_define
+	WideCont bool
 }
 
 // HlAttr stores parsed highlight attributes from hl_attr_define.
@@ -246,7 +247,8 @@ func (n *NeoVim) dispatchEvent(name string, args []any) {
 		// Already handled above for debugging
 	// Events we acknowledge but don't need to handle for basic rendering:
 	case "flush", "mode_change", "mode_info_set", "mouse_on", "mouse_off",
-		"busy_start", "busy_stop", "set_title", "set_icon",
+		"busy_start", "busy_stop",
+		"set_title", "set_icon",
 		"hl_group_set", "chdir", "win_pos", "win_float_pos", "win_external_pos",
 		"win_hide", "win_close", "win_viewport", "win_viewport_margins",
 		"win_extmark", "msg_set_pos", "grid_destroy", "update_menu",
@@ -381,10 +383,12 @@ func (n *NeoVim) onGridLine(args []any) {
 			repeat = toInt(cell[2])
 		}
 
-		// Decode text as rune (may be empty string for wide-char continuation)
-		ch := ' '
-
-		if len(text) > 0 {
+		// Decode text as rune. Empty text is the continuation cell for a
+		// double-width character in Nvim's grid protocol; keep it distinct
+		// from a normal space so painting does not overwrite the wide lead.
+		ch := rune(0)
+		wideCont := text == ""
+		if !wideCont {
 			for _, r := range text {
 				ch = r
 
@@ -395,7 +399,7 @@ func (n *NeoVim) onGridLine(args []any) {
 		// Write cell(s) to grid
 		for range repeat {
 			if col >= 0 && col < len(n.grid[row]) {
-				n.grid[row][col] = Cell{Char: ch, HlID: lastHlID}
+				n.grid[row][col] = Cell{Char: ch, HlID: lastHlID, WideCont: wideCont}
 			}
 
 			col++
@@ -1072,7 +1076,7 @@ func nvimColorToTui(color uint32) style.Color {
 
 // ─── rovel.View interface ───────────────────────────────────────────────────────
 
-func (n *NeoVim) ID() rovel.ID         { return n.id }
+func (n *NeoVim) ID() rovel.ID       { return n.id }
 func (n *NeoVim) MinSize() geom.Size { return geom.Size{W: 40, H: 10} }
 func (n *NeoVim) Focusable() bool    { return true }
 func (n *NeoVim) Layout(r geom.Rect) {
@@ -1129,7 +1133,7 @@ func (n *NeoVim) Paint(d rovel.Drawer, ctx *rovel.Ctx) {
 			row := make([]byte, 0, n.width)
 			for x := 0; x < n.width && x < len(n.grid[y]); x++ {
 				ch := n.grid[y][x].Char
-				if ch == 0 {
+				if ch == 0 || n.grid[y][x].WideCont {
 					ch = ' '
 				}
 
@@ -1145,6 +1149,9 @@ func (n *NeoVim) Paint(d rovel.Drawer, ctx *rovel.Ctx) {
 	for y := 0; y < n.height && y < len(n.grid); y++ {
 		for x := 0; x < n.width && x < len(n.grid[y]); x++ {
 			cell := n.grid[y][x]
+			if cell.WideCont {
+				continue
+			}
 
 			ch := cell.Char
 			if ch == 0 {
