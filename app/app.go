@@ -1,42 +1,47 @@
-// Package main is the entry point for the NeoVim TUI application.
-package main
+// Package app runs the NeoVim UI on a rovel backend. Each binary under cmd/
+// picks its backend and calls Run.
+package app
 
 import (
-	"flag"
 	"fmt"
 	"os"
 	"os/signal"
 	"syscall"
 
 	"github.com/losinggeneration/rovel"
+	"github.com/losinggeneration/rovel/backend"
 	"github.com/losinggeneration/rovel/backend/ansi"
 	"github.com/losinggeneration/vim.rovel/ui"
 	"golang.org/x/sys/unix"
 )
 
-var nvimView *ui.NeoVim
+// Options configures Run.
+type Options struct {
+	// Backend renders the UI. Nil uses rovel's default terminal backend, or
+	// ANSI on /dev/tty when stdio isn't a terminal (for example when invoked
+	// via xargs or with piped input).
+	Backend backend.Backend
 
-// Build AppOpts, overriding the backend when stdio is not attached to a tty
-// (for example when invoked via xargs or with piped input).
-var appOpts = rovel.AppOpts{
-	Input: rovel.InputOpts{
-		Mouse:          true,
-		BracketedPaste: true,
-	},
+	// Args are passed to Neovim, typically the files to open.
+	Args []string
 }
 
-func main() {
-	flag.Parse()
+// Run starts Neovim and blocks until it quits.
+func Run(opts Options) (err error) {
+	appOpts := rovel.AppOpts{
+		Backend: opts.Backend,
+		Input: rovel.InputOpts{
+			Mouse:          true,
+			BracketedPaste: true,
+		},
+	}
 
 	var tty *os.File
 
-	if !isTerminal(os.Stdin) || !isTerminal(os.Stdout) {
-		var err error
-
+	if appOpts.Backend == nil && (!isTerminal(os.Stdin) || !isTerminal(os.Stdout)) {
 		tty, err = os.OpenFile("/dev/tty", os.O_RDWR, 0)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "Failed to open /dev/tty: %v\n", err)
-			os.Exit(1)
+			return fmt.Errorf("failed to open /dev/tty: %w", err)
 		}
 
 		b, err := ansi.New(nil, ansi.Options{
@@ -46,8 +51,7 @@ func main() {
 		if err != nil {
 			_ = tty.Close()
 
-			fmt.Fprintf(os.Stderr, "Failed to create ansi backend: %v\n", err)
-			os.Exit(1)
+			return fmt.Errorf("failed to create ansi backend: %w", err)
 		}
 
 		appOpts.Backend = b
@@ -60,8 +64,7 @@ func main() {
 			_ = tty.Close()
 		}
 
-		fmt.Fprintf(os.Stderr, "Failed to create TUI app: %v\n", err)
-		os.Exit(1)
+		return fmt.Errorf("failed to create TUI app: %w", err)
 	}
 
 	defer func() {
@@ -76,26 +79,26 @@ func main() {
 		app.Quit()
 	}()
 
+	var nv *ui.NeoVim
+
 	// Deferred panic handler - catches any panic and ensures cleanup
 	defer func() {
 		app.Restore()
 
 		if r := recover(); r != nil {
-			fmt.Fprintf(os.Stderr, "Panic recovered: %v\n", r)
-			cleanupAndReraise()
-		} else {
-			cleanupAndReraise()
+			err = fmt.Errorf("panic recovered: %v", r)
+		}
+
+		if nv != nil {
+			nv.Close()
 		}
 	}()
 
 	// Create NeoVim instance, passing any command-line file arguments
-	nv, err := ui.New(flag.Args()...)
+	nv, err = ui.New(opts.Args...)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Failed to create NeoVim instance: %v\n", err)
-		os.Exit(1)
+		return fmt.Errorf("failed to create NeoVim instance: %w", err)
 	}
-
-	nvimView = nv
 
 	// Wire up overlay functions for cmdline display
 	nv.SetOverlayFuncs(
@@ -120,8 +123,7 @@ func main() {
 
 	// Enable the app to get the terminal
 	if err := app.Enable(); err != nil {
-		fmt.Fprintf(os.Stderr, "Failed to enable TUI: %v\n", err)
-		os.Exit(1)
+		return fmt.Errorf("failed to enable TUI: %w", err)
 	}
 
 	// Get actual terminal size and notify Neovim
@@ -139,18 +141,11 @@ func main() {
 		app.Quit()
 	}()
 
-	// Run the app
 	if err := app.Run(); err != nil {
-		fmt.Fprintf(os.Stderr, "app.Run returned error: %v\n", err)
+		return fmt.Errorf("app.Run returned error: %w", err)
 	}
-}
 
-// cleanupAndReraise handles all cleanup (terminal restore) and re-raises any panic.
-func cleanupAndReraise() {
-	// Close nvim if it exists
-	if nvimView != nil {
-		nvimView.Close()
-	}
+	return nil
 }
 
 // isTerminal reports whether f is connected to a terminal.
