@@ -49,7 +49,7 @@ type NeoVim struct {
 
 	// post schedules a callback on the app's event loop (goroutine-safe).
 	// Set via SetPost before the app runs.
-	post func(fn func(*rovel.UpdateCtx)) error
+	post func(fn func(*rovel.Ctx)) error
 
 	// postInvalidateAll schedules a full repaint on the app's event loop.
 	// Set via SetPostInvalidateAll before the app runs.
@@ -593,7 +593,7 @@ func (n *NeoVim) onCmdlineShow(args []any) {
 
 	// Combine dismiss and show in the same Post to avoid race conditions
 	if show != nil && n.post != nil {
-		n.post(func(ctx *rovel.UpdateCtx) {
+		n.post(func(ctx *rovel.Ctx) {
 			// Dismiss existing overlay first
 			if dismissByID != nil && existingID != 0 {
 				dismissByID(existingID)
@@ -659,7 +659,7 @@ func (n *NeoVim) onCmdlineHide(args []any) {
 	n.mu.Unlock()
 
 	if dismissByID != nil && overlayID != 0 {
-		n.post(func(ctx *rovel.UpdateCtx) {
+		n.post(func(ctx *rovel.Ctx) {
 			dismissByID(overlayID)
 			n.mu.Lock()
 			n.cmdlineOverlayID = 0
@@ -835,7 +835,7 @@ func (n *NeoVim) onPopupmenuShow(args []any) {
 	n.mu.Unlock()
 
 	if show != nil {
-		n.post(func(ctx *rovel.UpdateCtx) {
+		n.post(func(ctx *rovel.Ctx) {
 			// Read current overlay ID at execution time (not post time)
 			// This is critical to avoid race conditions where multiple show
 			// events post callbacks that all try to dismiss the same overlay
@@ -921,7 +921,7 @@ func (n *NeoVim) onPopupmenuHide(_ []any) {
 	n.mu.Unlock()
 
 	if dismissByID != nil && overlayID != 0 {
-		n.post(func(ctx *rovel.UpdateCtx) {
+		n.post(func(ctx *rovel.Ctx) {
 			// Dismiss by ID first
 			dismissByID(overlayID)
 
@@ -938,7 +938,7 @@ func (n *NeoVim) onPopupmenuHide(_ []any) {
 		})
 	} else if dismiss != nil {
 		// Even if we didn't have an ID, clean up orphaned overlays
-		n.post(func(ctx *rovel.UpdateCtx) {
+		n.post(func(ctx *rovel.Ctx) {
 			for i := 0; i < 3; i++ {
 				dismiss()
 			}
@@ -1381,7 +1381,7 @@ func (n *NeoVim) handlePasteEvent(e rovel.PasteEvent) bool {
 
 // SetPost wires up the app's Post function so that redraw events from Neovim
 // can schedule repaints on the app's event loop in a goroutine-safe way.
-func (n *NeoVim) SetPost(post func(fn func(*rovel.UpdateCtx)) error) {
+func (n *NeoVim) SetPost(post func(fn func(*rovel.Ctx)) error) {
 	n.mu.Lock()
 	n.post = post
 	n.mu.Unlock()
